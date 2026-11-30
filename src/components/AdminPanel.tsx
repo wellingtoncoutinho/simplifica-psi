@@ -18,10 +18,11 @@ import { collection, onSnapshot, doc, setDoc, updateDoc, deleteDoc, getDocs } fr
 import { db } from '../lib/firebase';
 import { Clinic } from '../types';
 import { DEMO_PILOT_CLINIC, saveClinic } from '../lib/clinicService';
-import { Building, ExternalLink, Plus } from 'lucide-react';
+import { Building, ExternalLink, Plus, Instagram } from 'lucide-react';
+import AdminInstagramStudio from './AdminInstagramStudio';
 
 export default function AdminPanel() {
-  const [panelSection, setPanelSection] = useState<'users' | 'clinics'>('users');
+  const [panelSection, setPanelSection] = useState<'users' | 'clinics' | 'instagram'>('instagram');
   const [profiles, setProfiles] = useState<any[]>([]);
   const [authorizedEmails, setAuthorizedEmails] = useState<string[]>([]);
   const [clinics, setClinics] = useState<Clinic[]>([]);
@@ -342,8 +343,8 @@ export default function AdminPanel() {
           <p className="text-sm text-text-muted mt-0.5">Gerencie os psicólogos individuais (B2C) e as Clínicas Contratantes (B2B).</p>
         </div>
 
-        {/* Alternador de Seções B2C vs B2B */}
-        <div className="flex gap-2 p-1.5 rounded-2xl bg-card border border-white/5">
+        {/* Alternador de Seções B2C vs B2B vs Instagram Studio */}
+        <div className="flex flex-wrap gap-2 p-1.5 rounded-2xl bg-card border border-white/5">
           <button
             onClick={() => setPanelSection('users')}
             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
@@ -366,10 +367,23 @@ export default function AdminPanel() {
             <Building size={14} />
             Clínicas & Equipes (B2B)
           </button>
+          <button
+            onClick={() => setPanelSection('instagram')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+              panelSection === 'instagram'
+                ? 'bg-primary text-[#181615] shadow-md'
+                : 'text-text-muted hover:text-text-main hover:bg-white/5'
+            }`}
+          >
+            <Instagram size={14} />
+            Instagram Auto & Studio
+          </button>
         </div>
       </div>
 
-      {panelSection === 'clinics' ? (
+      {panelSection === 'instagram' ? (
+        <AdminInstagramStudio />
+      ) : panelSection === 'clinics' ? (
         /* SEÇÃO DE CLÍNICAS B2B */
         <div className="space-y-8">
           {/* Card de Inicialização Rápida do Piloto */}

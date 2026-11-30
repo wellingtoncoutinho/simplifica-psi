@@ -42,6 +42,57 @@ function stripeDevApiPlugin() {
           return;
         }
 
+        if (req.url?.startsWith('/api/instagram-publish') && req.method === 'POST') {
+          let body = '';
+          req.on('data', (chunk: any) => { body += chunk; });
+          req.on('end', async () => {
+            try {
+              const { default: handler } = await import('./api/instagram-publish.ts');
+              req.body = body ? JSON.parse(body) : {};
+              res.status = (code: number) => {
+                res.statusCode = code;
+                return {
+                  json: (obj: any) => {
+                    res.setHeader('Content-Type', 'application/json');
+                    res.end(JSON.stringify(obj));
+                  },
+                  send: (txt: any) => res.end(txt)
+                };
+              };
+              await handler(req, res);
+            } catch (err: any) {
+              res.statusCode = 500;
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify({ error: err.message }));
+            }
+          });
+          return;
+        }
+
+        if (req.url?.startsWith('/api/cron-instagram')) {
+          try {
+            const { default: handler } = await import('./api/cron-instagram.ts');
+            const urlObj = new URL(req.url, 'http://localhost:3000');
+            req.query = Object.fromEntries(urlObj.searchParams.entries());
+            res.status = (code: number) => {
+              res.statusCode = code;
+              return {
+                json: (obj: any) => {
+                  res.setHeader('Content-Type', 'application/json');
+                  res.end(JSON.stringify(obj));
+                },
+                send: (txt: any) => res.end(txt)
+              };
+            };
+            await handler(req, res);
+          } catch (err: any) {
+            res.statusCode = 500;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ error: err.message }));
+          }
+          return;
+        }
+
         next();
       });
     }
