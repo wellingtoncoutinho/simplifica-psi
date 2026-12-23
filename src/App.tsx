@@ -27,7 +27,7 @@ import {
 } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { GoogleGenAI } from "@google/genai";
-import { getGeminiApiKey, generateGeminiContentWithFallback } from './lib/gemini';
+import { getGeminiApiKey, generateGeminiContentWithFallback, formatGeminiErrorMessage } from './lib/gemini';
 
 const generateContentWithFallback = generateGeminiContentWithFallback;
 
@@ -177,7 +177,8 @@ import {
   Eye,
   EyeOff,
   Camera,
-  Stethoscope
+  Stethoscope,
+  Layers
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn, formatCurrency, getWhatsAppLink, formatPatientFrequency, getPatientLastSessionInfo } from './lib/utils';
@@ -199,6 +200,8 @@ import ClinicLoginPage from './components/clinic/ClinicLoginPage';
 import { WhatsAppRemindersPanel } from './components/WhatsAppRemindersPanel';
 import ContentIdeasModal from './components/ContentIdeasModal';
 import StudyRadarModal from './components/StudyRadarModal';
+import { TaxCompass2027View } from './components/TaxCompass2027View';
+import TherapeuticDecksView from './components/TherapeuticDecksView';
 import { GoogleMeetExtensionModal, CHROME_EXTENSION_STORE_URL, TCLE_TEMPLATE_TEXT, TCLE_TEMPLATE_TEXT_PT } from './components/GoogleMeetExtensionModal';
 const DataMigrationModal = React.lazy(() => 
   import('./components/DataMigrationModal').then(m => ({ default: m.DataMigrationModal }))
@@ -3561,6 +3564,7 @@ Como posso te ajudar hoje?`
         { id: 'agenda', label: 'Minha Agenda', icon: CalendarIcon },
         { id: 'agenda-clinica', label: 'Agenda Geral da Clínica', icon: Building },
         { id: 'prontuarios', label: 'Prontuários & Anamnese', icon: FileText },
+        { id: 'baralhos', label: 'Baralhos Clínicos', icon: Layers },
         { id: 'financeiro', label: 'Meu Financeiro', icon: DollarSign },
         { id: 'area-paciente', label: 'Área do Paciente', icon: UserCircle },
         { id: 'import-transcript', label: 'Importar Transcrição', icon: FileDown },
@@ -3572,6 +3576,7 @@ Como posso te ajudar hoje?`
       { id: 'pacientes', label: profileSettings?.country === 'PT' ? 'Utentes' : 'Pacientes', icon: Users },
       { id: 'agenda', label: 'Agenda', icon: CalendarIcon },
       { id: 'prontuarios', label: profileSettings?.country === 'PT' ? 'Processos Clínicos' : 'Prontuários', icon: FileText },
+      { id: 'baralhos', label: 'Baralhos Clínicos', icon: Layers },
       { id: 'financeiro', label: 'Financeiro', icon: DollarSign },
       { id: 'area-paciente', label: profileSettings?.country === 'PT' ? 'Portal do Utente' : 'Área do Paciente', icon: UserCircle },
       { id: 'whatsapp-lembretes', label: 'Lembretes WhatsApp', icon: MessageSquare },
@@ -4536,6 +4541,17 @@ Como posso te ajudar hoje?`
                 patients={patients}
                 initialPatientId={portalInitialPatientId}
                 initialSubTab={portalInitialSubTab}
+              />
+            )}
+
+            {activeTab === 'baralhos' && (
+              <TherapeuticDecksView
+                key="therapeutic-decks"
+                patients={filteredPatients}
+                selectedPatientId={selectedPatient}
+                onUpdatePatient={handleUpdatePatient}
+                psychologistName={profileSettings?.name || user?.displayName || ''}
+                isPT={isPT}
               />
             )}
 
@@ -6882,7 +6898,7 @@ function PatientDetailsView({
   profileSettings?: any,
   sessions?: any[],
   currentUserEmail?: string,
-  defaultSubTab?: 'perfil' | 'prontuario' | 'anamnese' | 'smartnotes' | 'biblioteca' | 'tratamento' | 'reembolso',
+  defaultSubTab?: 'perfil' | 'prontuario' | 'anamnese' | 'smartnotes' | 'biblioteca' | 'tratamento' | 'reembolso' | 'baralhos',
   hasAcceptedExtensionTerms?: boolean,
   onOpenExtensionModal?: () => void,
   clinicRole?: ClinicUserRole | null,
@@ -6920,7 +6936,7 @@ function PatientDetailsView({
   const [supervisionSupervisorEmail, setSupervisionSupervisorEmail] = useState('');
   const [isSendingSupervision, setIsSendingSupervision] = useState(false);
 
-  const [activeSubTab, setActiveSubTab] = useState<'perfil' | 'prontuario' | 'anamnese' | 'smartnotes' | 'biblioteca' | 'tratamento' | 'reembolso'>(() => {
+  const [activeSubTab, setActiveSubTab] = useState<'perfil' | 'prontuario' | 'anamnese' | 'smartnotes' | 'biblioteca' | 'tratamento' | 'reembolso' | 'baralhos'>(() => {
     if (isRestrictedRole) {
       return defaultSubTab === 'reembolso' ? 'reembolso' : 'perfil';
     }
@@ -8286,7 +8302,8 @@ _Nota ética: As informações contidas neste documento destinam-se exclusivamen
           const prompt = "Transcreva o áudio clínico acima na íntegra, com máxima precisão. Escreva exatamente o que foi falado (em português), palavra por palavra, de forma corrida, sem omitir relatos e com pontuação clara. Não adicione resumos, comentários, introduções ou explicações. Apenas retorne o texto transcrito.";
 
           const response = await generateContentWithFallback(ai, {
-            model: "gemini-3.8-flash",
+            model: "gemini-3.5-flash-lite",
+            timeoutMs: 60000,
             contents: [
               {
                 inlineData: {
@@ -8306,7 +8323,7 @@ _Nota ética: As informações contidas neste documento destinam-se exclusivamen
           }
         } catch (err: any) {
           console.error("Erro ao transcrever com Gemini:", err);
-          setTranscriptionError(err?.message || "Erro durante a transcrição do áudio com a IA.");
+          setTranscriptionError(formatGeminiErrorMessage(err));
         } finally {
           setIsTranscribing(false);
         }
@@ -8458,7 +8475,8 @@ TRANSCRIÇÃO / ANOTAÇÕES BRUTAS DA SESSÃO:
 `;
 
       const response = await generateContentWithFallback(ai, {
-        model: "gemini-3.8-flash",
+        model: "gemini-3.5-flash-lite",
+        timeoutMs: 45000,
         contents: prompt,
       });
 
@@ -8467,11 +8485,7 @@ TRANSCRIÇÃO / ANOTAÇÕES BRUTAS DA SESSÃO:
       }
     } catch (err: any) {
       console.error(err);
-      if (err.message?.includes('API key')) {
-        alert("Chave da API inválida ou não configurada corretamente.");
-      } else {
-        alert("Erro ao gerar relato com IA. Tente novamente.");
-      }
+      alert(formatGeminiErrorMessage(err));
     } finally {
       setIsGeneratingEvolution(false);
     }
@@ -9040,7 +9054,8 @@ Relato:
       `;
 
       const response = await generateContentWithFallback(ai, {
-        model: "gemini-2.5-flash",
+        model: "gemini-3.5-flash-lite",
+        timeoutMs: 45000,
         contents: prompt,
         config: {
           responseMimeType: "application/json",
@@ -9059,6 +9074,7 @@ Relato:
       });
     } catch (error) {
       console.error("Erro ao gerar evolução IA:", error);
+      alert(formatGeminiErrorMessage(error));
     } finally {
       setIsGeneratingAI(false);
     }
@@ -9137,6 +9153,7 @@ Relato:
             ] : [
               { id: 'perfil', label: isPT ? 'Perfil' : 'Perfil', icon: Users },
               { id: 'prontuario', label: isPT ? 'Evoluções Clínicas' : 'Evoluções', icon: FileText, badge: 'NOVO' },
+              { id: 'baralhos', label: 'Baralhos & Dinâmicas', icon: Layers, badge: 'NOVO' },
               { 
                 id: 'anamnese', 
                 label: profileSettings?.clinicalApproach === 'tcc' ? (isPT ? 'Concetualização TCC' : 'Conceitualização TCC') : 
@@ -11758,6 +11775,24 @@ Relato:
                   </motion.div>
                 )}
 
+                {activeSubTab === 'baralhos' && (
+                  <motion.div
+                    key="baralhos-prontuario"
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -10 }}
+                  >
+                    <TherapeuticDecksView
+                      patients={patients}
+                      selectedPatientId={patient.id}
+                      onUpdatePatient={onUpdatePatient}
+                      psychologistName={profileSettings?.name || ''}
+                      isPT={isPT}
+                      embeddedInProntuario={true}
+                    />
+                  </motion.div>
+                )}
+
               </AnimatePresence>
            </section>
         </div>
@@ -12032,6 +12067,7 @@ function FinanceView({
     window.location.pathname.startsWith('/pt')
   ));
   const [filter, setFilter] = useState<'all' | 'paid' | 'pending'>('all');
+  const [financeSubTab, setFinanceSubTab] = useState<'cashflow' | 'tax2027'>('cashflow');
   const [currentFinanceDate, setCurrentFinanceDate] = useState(new Date());
   const [selectedPatientId, setSelectedPatientId] = useState<string>('all');
   const [isAddingExpense, setIsAddingExpense] = useState(false);
@@ -12290,50 +12326,135 @@ function FinanceView({
       className="space-y-8"
       onClick={() => setOpenDropdownId(null)}
     >
-      <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-6">
+      <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
         <div>
           <h2 className="text-3xl font-bold tracking-tight text-text-main">Gestão Financeira</h2>
-          <p className="text-text-muted mt-2">Acompanhe seus rendimentos e custos de consultório.</p>
+          <p className="text-text-muted text-sm mt-1">
+            {financeSubTab === 'tax2027' && !isPT
+              ? 'Planejamento Tributário, CNPJ Técnico (413-8) e Simulador 2027.'
+              : 'Acompanhe seus rendimentos e custos de consultório.'}
+          </p>
         </div>
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full sm:w-auto">
-          <button 
-            onClick={() => setIsAddingExpense(true)}
-            className="w-full sm:w-auto justify-center bg-red-500 hover:bg-red-600 text-white px-6 py-2.5 rounded-xl font-bold text-[10px] uppercase tracking-widest flex items-center gap-2 transition-all shadow-lg shadow-red-500/20"
-          >
-            <Plus size={16} />
-            Nova Despesa
-          </button>
-          <div className="flex gap-1 p-1 bg-surface-muted rounded-2xl border border-border-ui w-full sm:w-auto justify-between">
-            <button 
-              onClick={() => setFilter('all')}
-              className={cn(
-                "flex-1 sm:flex-none text-center px-4 py-2 rounded-xl text-[10px] font-bold uppercase tracking-widest transition-all",
-                filter === 'all' ? "bg-card text-primary shadow-sm" : "text-text-muted hover:text-text-main"
-              )}
-            >
-              Todos
-            </button>
-            <button 
-              onClick={() => setFilter('paid')}
-              className={cn(
-                "flex-1 sm:flex-none text-center px-4 py-2 rounded-xl text-[10px] font-bold uppercase tracking-widest transition-all",
-                filter === 'paid' ? "bg-card text-green-500 shadow-sm" : "text-text-muted hover:text-text-main"
-              )}
-            >
-              Recebidos
-            </button>
-            <button 
-              onClick={() => setFilter('pending')}
-              className={cn(
-                "flex-1 sm:flex-none text-center px-4 py-2 rounded-xl text-[10px] font-bold uppercase tracking-widest transition-all",
-                filter === 'pending' ? "bg-card text-yellow-500 shadow-sm" : "text-text-muted hover:text-text-main"
-              )}
-            >
-              A Receber
-            </button>
-          </div>
+          {!isPT && (
+            <div className="inline-flex p-1.5 bg-surface-muted rounded-2xl border border-border-ui w-full sm:w-auto">
+              <button
+                onClick={() => setFinanceSubTab('cashflow')}
+                className={cn(
+                  "flex-1 sm:flex-none px-4 py-2 rounded-xl text-[11px] font-bold uppercase tracking-wider transition-all flex items-center justify-center gap-2 whitespace-nowrap",
+                  financeSubTab === 'cashflow'
+                    ? "bg-card text-primary shadow-sm border border-border-ui/60"
+                    : "text-text-muted hover:text-text-main"
+                )}
+              >
+                <DollarSign size={14} className="shrink-0" />
+                <span>Fluxo de Caixa</span>
+              </button>
+              <button
+                onClick={() => setFinanceSubTab('tax2027')}
+                className={cn(
+                  "flex-1 sm:flex-none px-4 py-2 rounded-xl text-[11px] font-bold uppercase tracking-wider transition-all flex items-center justify-center gap-2 whitespace-nowrap",
+                  financeSubTab === 'tax2027'
+                    ? "bg-primary text-white shadow-sm"
+                    : "text-text-muted hover:text-primary"
+                )}
+              >
+                <FileText size={14} className="shrink-0" />
+                <span>Bússola Fiscal 2027</span>
+                <span className={cn(
+                  "px-1.5 py-0.5 rounded-md text-[9px] font-extrabold leading-none",
+                  financeSubTab === 'tax2027' ? "bg-white/20 text-white" : "bg-primary/15 text-primary"
+                )}>
+                  NOVO
+                </span>
+              </button>
+            </div>
+          )}
+
+          {financeSubTab === 'cashflow' && (
+            <>
+              <button 
+                onClick={() => setIsAddingExpense(true)}
+                className="w-full sm:w-auto justify-center bg-red-500 hover:bg-red-600 text-white px-6 py-2.5 rounded-xl font-bold text-[10px] uppercase tracking-widest flex items-center gap-2 transition-all shadow-lg shadow-red-500/20"
+              >
+                <Plus size={16} />
+                Nova Despesa
+              </button>
+              <div className="flex gap-1 p-1 bg-surface-muted rounded-2xl border border-border-ui w-full sm:w-auto justify-between">
+                <button 
+                  onClick={() => setFilter('all')}
+                  className={cn(
+                    "flex-1 sm:flex-none text-center px-4 py-2 rounded-xl text-[10px] font-bold uppercase tracking-widest transition-all",
+                    filter === 'all' ? "bg-card text-primary shadow-sm" : "text-text-muted hover:text-text-main"
+                  )}
+                >
+                  Todos
+                </button>
+                <button 
+                  onClick={() => setFilter('paid')}
+                  className={cn(
+                    "flex-1 sm:flex-none text-center px-4 py-2 rounded-xl text-[10px] font-bold uppercase tracking-widest transition-all",
+                    filter === 'paid' ? "bg-card text-green-500 shadow-sm" : "text-text-muted hover:text-text-main"
+                  )}
+                >
+                  Recebidos
+                </button>
+                <button 
+                  onClick={() => setFilter('pending')}
+                  className={cn(
+                    "flex-1 sm:flex-none text-center px-4 py-2 rounded-xl text-[10px] font-bold uppercase tracking-widest transition-all",
+                    filter === 'pending' ? "bg-card text-yellow-500 shadow-sm" : "text-text-muted hover:text-text-main"
+                  )}
+                >
+                  A Receber
+                </button>
+              </div>
+            </>
+          )}
         </div>
       </div>
+
+      {!isPT && financeSubTab === 'cashflow' && (
+        <div
+          onClick={() => setFinanceSubTab('tax2027')}
+          className="glass-card p-5 rounded-[24px] border border-primary/25 bg-gradient-to-r from-primary/10 via-card to-card flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 cursor-pointer hover:border-primary/50 transition-all group"
+        >
+          <div className="flex items-center gap-4">
+            <div className="w-11 h-11 rounded-2xl bg-primary/15 text-primary flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+              <FileText size={20} />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="px-2 py-0.5 rounded-md bg-primary/20 text-primary text-[9px] font-bold uppercase tracking-widest">
+                  Reforma Tributária 2027
+                </span>
+                <h4 className="text-sm font-bold text-text-main">
+                  Tem dúvidas sobre o novo CNPJ Técnico (413-8) para Psicólogos?
+                </h4>
+              </div>
+              <p className="text-xs text-text-muted mt-0.5">
+                Descubra se você está isento (limite de R$ 40.500/ano), calcule sua alíquota com 60% de desconto da Saúde e siga o passo a passo oficial.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="px-4 py-2.5 rounded-xl bg-primary text-white text-[10px] font-bold uppercase tracking-widest shrink-0 flex items-center gap-2 shadow-md shadow-primary/20 group-hover:bg-primary/90 transition-all"
+          >
+            Abrir Simulador & Guia
+            <ChevronRight size={14} />
+          </button>
+        </div>
+      )}
+
+      {financeSubTab === 'tax2027' && !isPT ? (
+        <TaxCompass2027View
+          monthlyReceived={monthlyReceived}
+          monthlyPredicted={monthlyPredicted}
+          monthlyExpenses={totalCosts}
+        />
+      ) : (
+        <>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         <div className="glass-card p-6 rounded-[32px] border border-white/5 space-y-4 relative">
@@ -12862,6 +12983,8 @@ function FinanceView({
           </div>
         )}
       </AnimatePresence>
+      </>
+      )}
     </motion.div>
   );
 }
@@ -15151,7 +15274,7 @@ function ImportTranscriptView({
   const approachKey = clinicalApproach || 'tcc';
   const approachInfo = CLINICAL_APPROACHES[approachKey] || CLINICAL_APPROACHES.tcc;
 
-  const [aiMessages, setAiMessages] = useState<Array<{ role: 'user' | 'model', content: string }>>([
+  const [aiMessages, setAiMessages] = useState<Array<{ role: 'user' | 'model', content: string, isError?: boolean }>>([
     {
       role: 'model',
       content: `Olá! Sou o seu Copiloto de IA oficial. 🧠\n\nPosso ajudar você a analisar a transcrição desta sessão.\nUtilize as ações rápidas acima para gerar o relato completo da sessão, planejar a próxima sessão com base no plano de tratamento ou realizar uma supervisão clínica na abordagem ${approachInfo.name}. Você também pode me fazer perguntas personalizadas no chat abaixo!`
@@ -15267,7 +15390,7 @@ function ImportTranscriptView({
     if (!apiKey) {
       setAiMessages(prev => [...prev, 
         { role: 'user', content: `Executar: ${actionType === 'relato' ? 'Relato Completo' : actionType === 'proxima_sessao' ? 'Próxima Sessão' : 'Supervisão Clínica'}` },
-        { role: 'model', content: "Erro: A chave de API do Gemini não está configurada (VITE_GEMINI_API_KEY no .env.local)." }
+        { role: 'model', content: "Erro: A chave de API do Gemini não está configurada (VITE_GEMINI_API_KEY no .env.local).", isError: true }
       ]);
       setIsAiLoading(false);
       return;
@@ -15353,7 +15476,8 @@ function ImportTranscriptView({
       const sourceTranscriptSnapshot = transcriptText;
 
       const response = await generateContentWithFallback(ai, {
-        model: "gemini-2.5-flash",
+        model: "gemini-3.5-flash-lite",
+        timeoutMs: 45000,
         contents: prompt,
       });
 
@@ -15364,7 +15488,7 @@ function ImportTranscriptView({
       // Extração silenciosa da Cápsula de Manejo (~350 caracteres) para o Radar de Estudos (sem guardar a transcrição bruta)
       if ((actionType === 'relato' || actionType === 'supervisao') && !supervisionDigest && sourceTranscriptSnapshot.length > 100) {
         generateContentWithFallback(ai, {
-          model: "gemini-2.5-flash",
+          model: "gemini-3.5-flash-lite",
           contents: `Com base nesta transcrição de sessão na abordagem ${approachInfo.name}, gere uma CÁPSULA DE MANEJO TÉCNICO ultra-compacta (máximo de 350 caracteres, em 2 ou 3 frases curtas, sem nomes próprios e sem asteriscos).
           REGRA: Não critique estilo pessoal do terapeuta (como exemplos pessoais ou tempo de fala). Registre apenas: (1) o que o terapeuta já conduziu bem, (2) qual ponto específico da demanda ou da psicoeducação pede aprofundamento além do básico, e (3) qual subtema técnico estudar.
           Transcrição: "${sourceTranscriptSnapshot.substring(0, 18000)}"`
@@ -15376,7 +15500,7 @@ function ImportTranscriptView({
       }
     } catch (err: any) {
       console.error(err);
-      setAiMessages(prev => [...prev, { role: 'model', content: `Erro ao gerar resposta da IA: ${err.message}` }]);
+      setAiMessages(prev => [...prev, { role: 'model', content: formatGeminiErrorMessage(err), isError: true }]);
     } finally {
       setIsAiLoading(false);
     }
@@ -15404,7 +15528,7 @@ function ImportTranscriptView({
 
     const apiKey = getGeminiApiKey();
     if (!apiKey) {
-      setAiMessages(prev => [...prev, { role: 'model', content: "Erro: A chave de API do Gemini não está configurada (VITE_GEMINI_API_KEY)." }]);
+      setAiMessages(prev => [...prev, { role: 'model', content: "Erro: A chave de API do Gemini não está configurada (VITE_GEMINI_API_KEY).", isError: true }]);
       setIsAiLoading(false);
       return;
     }
@@ -15436,7 +15560,8 @@ function ImportTranscriptView({
       REGRA DE OURO 2: NÃO utilize nenhum tipo de negrito ou itálico com asteriscos (como **texto** ou ***texto***). O texto deve ser inteiramente livre de caracteres asteriscos extras.`;
 
       const response = await generateContentWithFallback(ai, {
-        model: "gemini-2.5-flash",
+        model: "gemini-3.5-flash-lite",
+        timeoutMs: 45000,
         contents: prompt,
       });
 
@@ -15445,7 +15570,7 @@ function ImportTranscriptView({
       setInteractionCount(prev => prev + 1);
     } catch (err: any) {
       console.error(err);
-      setAiMessages(prev => [...prev, { role: 'model', content: `Erro ao gerar resposta da IA: ${err.message}` }]);
+      setAiMessages(prev => [...prev, { role: 'model', content: formatGeminiErrorMessage(err), isError: true }]);
     } finally {
       setIsAiLoading(false);
     }
@@ -15637,7 +15762,9 @@ function ImportTranscriptView({
                         "rounded-2xl px-4 py-3 text-xs leading-relaxed max-w-[85%] whitespace-pre-wrap shadow-sm transition-all flex flex-col gap-2.5",
                         msg.role === 'user'
                           ? "bg-primary text-white self-end rounded-tr-none text-left"
-                          : "bg-surface-muted border border-border-ui text-text-main self-start rounded-tl-none text-left"
+                          : msg.isError
+                            ? "bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-300 self-start rounded-tl-none text-left"
+                            : "bg-surface-muted border border-border-ui text-text-main self-start rounded-tl-none text-left"
                       )}
                     >
                       {msg.role === 'user' ? (
@@ -15649,7 +15776,7 @@ function ImportTranscriptView({
                       )}
                       
                       {/* Controles para respostas da IA */}
-                      {msg.role === 'model' && idx > 0 && (
+                      {msg.role === 'model' && idx > 0 && !msg.isError && (
                         <div className="flex items-center gap-3 pt-2 border-t border-border-ui/40 text-[9px] font-bold uppercase tracking-wider text-text-muted">
                           <button 
                             onClick={() => copyToClipboard(msg.content)} 

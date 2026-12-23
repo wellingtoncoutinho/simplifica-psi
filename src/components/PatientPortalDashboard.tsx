@@ -4247,9 +4247,102 @@ export default function PatientPortalDashboard() {
 
           {/* MATERIALS TAB */}
           {activeTab === 'materials' && (
-            <div className="space-y-6">
+            <div className="space-y-8">
+              {/* CARTAS TERAPÊUTICAS ENVIADAS PELO PSICÓLOGO */}
+              {portalData?.sharedTherapeuticCards && portalData.sharedTherapeuticCards.length > 0 && (
+                <div className="space-y-4">
+                  <div>
+                    <span className="text-[10px] font-black uppercase tracking-widest text-primary bg-primary/10 px-2.5 py-1 rounded-full">
+                      Baralhos Terapêuticos • SimplePsi
+                    </span>
+                    <h3 className="font-bold text-base text-text-main mt-2">
+                      Cartas de Reflexão da Semana ({portalData.sharedTherapeuticCards.length})
+                    </h3>
+                    <p className="text-xs text-text-muted mt-0.5">
+                      Cartas selecionadas em sessão pelo seu psicólogo para você refletir ao longo da semana.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                    {portalData.sharedTherapeuticCards.map(card => (
+                      <div
+                        key={card.id}
+                        className="rounded-3xl border-2 border-primary/25 bg-[#FAF9F6] p-6 flex flex-col justify-between gap-4 shadow-sm text-left relative overflow-hidden"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="px-3 py-1 rounded-full bg-primary/10 text-primary text-[10px] font-black uppercase tracking-wider">
+                            {card.deckTitle} • {card.categoria}
+                          </span>
+                          <span className="text-[10px] font-bold text-[#2E3C2B]/60">
+                            {card.sharedAt?.split('T')[0].split('-').reverse().join('/')}
+                          </span>
+                        </div>
+
+                        <div className="space-y-2 py-2">
+                          <h4 className="text-lg font-serif font-black text-[#2E3C2B]">
+                            {card.tituloFrente}
+                          </h4>
+                          <p className="text-sm font-medium text-[#2E3C2B] leading-relaxed italic">
+                            “{card.perguntaPaciente}”
+                          </p>
+                        </div>
+
+                        <div className="p-3.5 rounded-2xl bg-white border border-[#2E3C2B]/10 space-y-1.5">
+                          <span className="text-[10px] font-black uppercase tracking-wider text-primary block">
+                            Olhar Terapêutico:
+                          </span>
+                          <p className="text-xs text-[#2E3C2B]/85 leading-relaxed">
+                            {card.reflexaoVersoPaciente}
+                          </p>
+                        </div>
+
+                        <div className="space-y-1">
+                          <span className="text-[10px] font-black uppercase tracking-wider text-primary block">
+                            Prática / Tarefa entre Sessões:
+                          </span>
+                          <p className="text-xs text-[#2E3C2B]/80 leading-relaxed">
+                            {card.sugestaoTarefaCasa}
+                          </p>
+                        </div>
+
+                        {card.psychologistNote && (
+                          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-950">
+                            <strong>Anotação da sessão:</strong> “{card.psychologistNote}”
+                          </div>
+                        )}
+
+                        <div className="pt-3 border-t border-[#2E3C2B]/10 flex items-center justify-between">
+                          <div className="inline-flex items-center gap-1.5 opacity-75">
+                            <div className="w-4 h-4 rounded-md bg-primary flex items-center justify-center text-[9px] font-serif font-black text-white">
+                              Ψ
+                            </div>
+                            <span className="text-[10px] font-semibold text-[#2E3C2B]">
+                              Simple<span className="font-black text-primary">Psi</span>
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setNewDiaryForm({
+                                mood: 7,
+                                text: `[Reflexão sobre a Carta: ${card.tituloFrente}]\nMinha reflexão da semana: `
+                              });
+                              setIsAddingDiary(true);
+                              setActiveTab('diary');
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-primary text-white text-[10px] font-bold hover:opacity-90 transition-all cursor-pointer"
+                          >
+                            Responder no Diário
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div>
-                <h3 className="font-bold text-base text-text-main">Materiais Compartilhados</h3>
+                <h3 className="font-bold text-base text-text-main">Materiais & PDFs Compartilhados</h3>
                 <p className="text-xs text-text-muted mt-0.5">Acesse PDFs, orientações ou leituras disponibilizados pelo seu psicólogo para acompanhar fora da sessão.</p>
               </div>
 

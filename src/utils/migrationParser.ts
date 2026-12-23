@@ -2,6 +2,7 @@ import JSZip from 'jszip';
 import { GoogleGenAI } from '@google/genai';
 import { collection, writeBatch, doc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
+import { generateGeminiContentWithFallback } from '../lib/gemini';
 import { Patient } from '../types';
 
 export interface ImportedEvolutionPreview {
@@ -225,68 +226,52 @@ Retorne EXCLUSIVAMENTE um objeto JSON no formato:
 }
 `;
 
-  const modelsToTry = [
-    'gemini-3.5-flash',
-    'gemini-3.5-flash-lite',
-    'gemini-3.8-flash'
-  ];
-
-  let lastError: any = null;
-
-  for (const model of modelsToTry) {
-    try {
-      const response = await ai.models.generateContent({
-        model,
-        contents: prompt,
-        config: {
-          responseMimeType: 'application/json'
-        }
-      });
-
-      const responseText = response.text || '';
-      const parsed = safeJsonClean(responseText);
-      const rawPatients = Array.isArray(parsed) ? parsed : (parsed.patients || []);
-
-      const result: ImportedPatientPreview[] = rawPatients
-        .filter((p: any) => p && typeof p.name === 'string' && p.name.trim().length > 0)
-        .map((p: any, pIndex: number) => ({
-          tempId: `mig_${Date.now()}_${pIndex}_${Math.random().toString(36).substring(2, 6)}`,
-          selected: true,
-          name: p.name.trim(),
-          cpf: p.cpf || '',
-          phone: p.phone || '',
-          email: p.email || '',
-          birthDate: p.birthDate || '',
-          gender: p.gender || '',
-          profession: p.profession || '',
-          address: p.address || '',
-          mainComplaint: p.mainComplaint || '',
-          lifeHistory: p.lifeHistory || '',
-          familyHistory: p.familyHistory || '',
-          currentMedication: p.currentMedication || '',
-          emergencyContact: p.emergencyContact || '',
-          sessionAmount: typeof p.sessionAmount === 'number' ? p.sessionAmount : (parseFloat(p.sessionAmount) || 0),
-          sessionDay: p.sessionDay || '',
-          sessionTime: p.sessionTime || '',
-          modality: p.modality === 'Presencial' ? 'Presencial' : 'Online',
-          isExpanded: false,
-          evolucoes: Array.isArray(p.evolucoes) ? p.evolucoes.map((evo: any, eIndex: number) => ({
-            id: `evo_preview_${Date.now()}_${eIndex}`,
-            sessionNumber: Number(evo.sessionNumber) || (eIndex + 1),
-            date: evo.date || new Date().toISOString().split('T')[0],
-            time: evo.time || p.sessionTime || '14:00',
-            note: evo.note || ''
-          })) : []
-        }));
-
-      return result;
-    } catch (err: any) {
-      lastError = err;
-      console.warn(`Tentativa com modelo ${model} falhou:`, err);
+  const response = await generateGeminiContentWithFallback(ai, {
+    model: 'gemini-3.5-flash-lite',
+    timeoutMs: 45000,
+    contents: prompt,
+    config: {
+      responseMimeType: 'application/json'
     }
-  }
+  });
 
-  throw lastError || new Error('Não foi possível estruturar os dados com a IA.');
+  const responseText = response.text || '';
+  const parsed = safeJsonClean(responseText);
+  const rawPatients = Array.isArray(parsed) ? parsed : (parsed.patients || []);
+
+  const result: ImportedPatientPreview[] = rawPatients
+    .filter((p: any) => p && typeof p.name === 'string' && p.name.trim().length > 0)
+    .map((p: any, pIndex: number) => ({
+      tempId: `mig_${Date.now()}_${pIndex}_${Math.random().toString(36).substring(2, 6)}`,
+      selected: true,
+      name: p.name.trim(),
+      cpf: p.cpf || '',
+      phone: p.phone || '',
+      email: p.email || '',
+      birthDate: p.birthDate || '',
+      gender: p.gender || '',
+      profession: p.profession || '',
+      address: p.address || '',
+      mainComplaint: p.mainComplaint || '',
+      lifeHistory: p.lifeHistory || '',
+      familyHistory: p.familyHistory || '',
+      currentMedication: p.currentMedication || '',
+      emergencyContact: p.emergencyContact || '',
+      sessionAmount: typeof p.sessionAmount === 'number' ? p.sessionAmount : (parseFloat(p.sessionAmount) || 0),
+      sessionDay: p.sessionDay || '',
+      sessionTime: p.sessionTime || '',
+      modality: p.modality === 'Presencial' ? 'Presencial' : 'Online',
+      isExpanded: false,
+      evolucoes: Array.isArray(p.evolucoes) ? p.evolucoes.map((evo: any, eIndex: number) => ({
+        id: `evo_preview_${Date.now()}_${eIndex}`,
+        sessionNumber: Number(evo.sessionNumber) || (eIndex + 1),
+        date: evo.date || new Date().toISOString().split('T')[0],
+        time: evo.time || p.sessionTime || '14:00',
+        note: evo.note || ''
+      })) : []
+    }));
+
+  return result;
 }
 
 export async function saveImportedPatientsToFirestore(

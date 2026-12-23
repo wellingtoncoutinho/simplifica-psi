@@ -84,8 +84,46 @@ export function getGeminiApiKey(customKey?: string): string {
 }
 
 /**
- * Executa uma chamada à API do Gemini com fallback ordenado de modelos
- * e auto-recuperação caso a chave seja temporariamente rejeitada ou suspensa.
+ * Converte erros técnicos da API do Gemini em mensagens claras e amigáveis para o usuário.
+ */
+export function formatGeminiErrorMessage(err: any): string {
+  const raw = String(err?.message || err || '');
+  const lower = raw.toLowerCase();
+
+  if (
+    lower.includes('timeout') ||
+    lower.includes('excedeu') ||
+    lower.includes('503') ||
+    lower.includes('unavailable') ||
+    lower.includes('high demand') ||
+    lower.includes('overloaded')
+  ) {
+    return 'A IA está temporariamente sobrecarregada no momento. Aguarde alguns segundos e tente gerar novamente.';
+  }
+
+  if (lower.includes('429') || lower.includes('resource_exhausted') || lower.includes('quota')) {
+    return 'Muitas solicitações seguidas para a IA. Aguarde alguns segundos e tente novamente.';
+  }
+
+  if (
+    lower.includes('api_key') ||
+    lower.includes('api key') ||
+    lower.includes('permission_denied') ||
+    lower.includes('consumer_suspended')
+  ) {
+    return 'Falha de autenticação com o serviço de IA. Recarregue a página ou verifique a chave configurada.';
+  }
+
+  if (lower.includes('failed to fetch') || lower.includes('network') || lower.includes('err_internet')) {
+    return 'Sem conexão estável com a internet no momento. Verifique sua rede e tente novamente.';
+  }
+
+  return 'Não foi possível concluir a geração com a IA agora. Tente novamente em instantes.';
+}
+
+/**
+ * Executa uma chamada à API do Gemini com fallback ordenado de modelos saudáveis,
+ * timeout adequado para resumos clínicos extensos e auto-recuperação em picos de demanda.
  */
 export async function generateGeminiContentWithFallback(
   aiOrKey: any,
@@ -93,26 +131,43 @@ export async function generateGeminiContentWithFallback(
     model?: string;
     contents: any;
     config?: any;
+    timeoutMs?: number;
   }
 ) {
   const modelsToTry = [
-    "gemini-3.5-flash",
+    "gemini-3.1-flash-lite-preview",
+    "gemini-3.1-flash-lite",
+    "gemini-3-flash-preview",
     "gemini-3.5-flash-lite",
-    "gemini-3.8-flash",
+    "gemini-flash-lite-latest",
+    "gemini-3.5-flash",
     "gemini-flash-latest",
   ];
 
-  const requestedModel = (options.model && !options.model.includes('2.5') && !options.model.includes('2.0') && !options.model.includes('1.5'))
-    ? options.model
-    : "gemini-3.5-flash";
+  // Modelos legados (1.5/2.0/2.5) ou com alta taxa de 503 (3.8-flash / 3.5-flash / 3.5-flash-lite / *-latest)
+  // são redirecionados para começar pelos modelos mais estáveis da fila.
+  const isDeprecatedOrUnstable = (m?: string) =>
+    !m ||
+    m.includes('2.5') ||
+    m.includes('2.0') ||
+    m.includes('1.5') ||
+    m === 'gemini-3.8-flash' ||
+    m === 'gemini-3.5-flash' ||
+    m === 'gemini-3.5-flash-lite' ||
+    m === 'gemini-flash-latest' ||
+    m === 'gemini-flash-lite-latest';
+
+  const requestedModel = isDeprecatedOrUnstable(options.model)
+    ? "gemini-3.1-flash-lite-preview"
+    : options.model!;
 
   const modelQueue = [
     requestedModel,
     ...modelsToTry.filter(m => m !== requestedModel)
   ];
 
-  let currentKey = typeof aiOrKey === 'string' && aiOrKey.trim() 
-    ? getGeminiApiKey(aiOrKey) 
+  let currentKey = typeof aiOrKey === 'string' && aiOrKey.trim()
+    ? getGeminiApiKey(aiOrKey)
     : getGeminiApiKey();
 
   let ai = (aiOrKey && typeof aiOrKey === 'object' && typeof aiOrKey.models?.generateContent === 'function')
@@ -120,70 +175,203 @@ export async function generateGeminiContentWithFallback(
     : new GoogleGenAI({ apiKey: currentKey });
 
   let lastError: any = null;
+  const effectiveTimeoutMs = options.timeoutMs ?? 35000;
+  const perModelTimeoutMs = Math.min(effectiveTimeoutMs, 25000);
+  const { timeoutMs: _ignoredTimeout, ...sdkOptions } = options;
 
-  for (const model of modelQueue) {
-    let attempts = 2;
-    for (let attempt = 1; attempt <= attempts; attempt++) {
-      try {
-        const response = await ai.models.generateContent({
-          ...options,
-          model: model,
-        });
-        return response;
-      } catch (err: any) {
-        lastError = err;
-        const msg = String(err?.message || err);
+  const isKeyRevokedMessage = (msg: string) =>
+    msg.includes('CONSUMER_SUSPENDED') ||
+    msg.includes('has been suspended') ||
+    msg.includes('PERMISSION_DENIED') ||
+    msg.includes('leaked') ||
+    msg.includes('API key was reported as leaked') ||
+    msg.includes('API_KEY_INVALID');
 
-        // Se o erro for de chave suspensa ou revogada (403 CONSUMER_SUSPENDED / PERMISSION_DENIED / leaked)
-        const isKeyRevoked = 
-          msg.includes('CONSUMER_SUSPENDED') || 
-          msg.includes('has been suspended') || 
-          msg.includes('PERMISSION_DENIED') || 
-          msg.includes('leaked') ||
-          msg.includes('API key was reported as leaked') ||
-          msg.includes('API_KEY_INVALID');
+  const callSingleModel = async (
+    client: any,
+    modelName: string,
+    timeoutMs: number,
+    externalController?: AbortController
+  ) => {
+    const controller = externalController || new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
 
-        if (isKeyRevoked) {
-          console.warn('[Gemini] Chave rejeitada detectada:', msg);
-          const fallbackKey = DEFAULT_ACTIVE_GEMINI_KEY || getFallbackActiveKey();
-          
+    try {
+      const mergedConfig = {
+        ...(sdkOptions.config || {}),
+        abortSignal: controller.signal,
+      };
+
+      const response = await Promise.race([
+        client.models.generateContent({
+          ...sdkOptions,
+          config: mergedConfig,
+          model: modelName,
+        }),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            try { controller.abort(); } catch {}
+            reject(new Error(`TIMEOUT_503: Modelo ${modelName} excedeu ${timeoutMs}ms`));
+          }, timeoutMs);
+        })
+      ]);
+
+      return response;
+    } catch (err: any) {
+      const msg = String(err?.message || err);
+
+      if (isKeyRevokedMessage(msg)) {
+        console.warn('[Gemini] Chave rejeitada detectada:', msg);
+        const fallbackKey = DEFAULT_ACTIVE_GEMINI_KEY || getFallbackActiveKey();
+
+        try {
+          if (typeof window !== 'undefined') {
+            localStorage.removeItem('simplepsi_gemini_api_key');
+          }
+        } catch {}
+
+        if (currentKey !== fallbackKey) {
+          currentKey = fallbackKey;
+          ai = new GoogleGenAI({ apiKey: fallbackKey });
+          const retryController = new AbortController();
+          const retryMergedConfig = {
+            ...(sdkOptions.config || {}),
+            abortSignal: retryController.signal,
+          };
+          let retryTimer: ReturnType<typeof setTimeout> | undefined;
           try {
-            if (typeof window !== 'undefined') {
-              localStorage.removeItem('simplepsi_gemini_api_key');
-            }
-          } catch {}
-
-          if (currentKey !== fallbackKey) {
-            currentKey = fallbackKey;
-            ai = new GoogleGenAI({ apiKey: fallbackKey });
-            try {
-              const retryResponse = await ai.models.generateContent({
-                ...options,
-                model: model,
-              });
-              return retryResponse;
-            } catch (retryErr: any) {
-              lastError = retryErr;
-            }
+            return await Promise.race([
+              ai.models.generateContent({
+                ...sdkOptions,
+                config: retryMergedConfig,
+                model: modelName,
+              }),
+              new Promise<never>((_, reject) => {
+                retryTimer = setTimeout(() => {
+                  try { retryController.abort(); } catch {}
+                  reject(new Error(`TIMEOUT_503: Modelo ${modelName} excedeu ${timeoutMs}ms`));
+                }, timeoutMs);
+              })
+            ]);
+          } finally {
+            if (retryTimer !== undefined) clearTimeout(retryTimer);
           }
         }
+      }
 
-        const isTransient = 
-          msg.includes('503') || 
-          msg.includes('UNAVAILABLE') || 
-          msg.includes('high demand') ||
-          msg.includes('429') || 
-          msg.includes('RESOURCE_EXHAUSTED') || 
-          msg.includes('quota');
+      throw err;
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  };
 
-        if (isTransient && attempt < attempts) {
-          const waitMs = msg.includes('429') ? 2000 : 600 * attempt;
-          await new Promise(r => setTimeout(r, waitMs));
-        } else {
-          break;
+  /**
+   * Executa os 2 primeiros modelos com hedge escalonado:
+   * inicia o modelo principal e, se ele demorar mais que hedgeDelayMs (ou falhar antes),
+   * dispara o segundo modelo em paralelo. Quem responder primeiro vence e cancela o outro.
+   */
+  const tryHedgedPair = async (primary: string, backup: string, timeoutMs: number) => {
+    const hedgeDelayMs = Math.min(10000, Math.floor(timeoutMs / 2));
+    const primaryController = new AbortController();
+    const backupController = new AbortController();
+
+    return new Promise<any>((resolve, reject) => {
+      let settled = false;
+      let backupStarted = false;
+      let failures = 0;
+      let lastPairError: any = null;
+      let hedgeTimer: ReturnType<typeof setTimeout> | undefined;
+
+      const finishSuccess = (res: any, winner: 'primary' | 'backup') => {
+        if (settled) return;
+        settled = true;
+        if (hedgeTimer !== undefined) clearTimeout(hedgeTimer);
+        try {
+          if (winner === 'primary') backupController.abort();
+          else primaryController.abort();
+        } catch {}
+        resolve(res);
+      };
+
+      const onFailure = (modelName: string, err: any) => {
+        lastPairError = err;
+        lastError = err;
+        failures += 1;
+        console.warn(`[Gemini] Falha no modelo ${modelName}, tentando fallback:`, String(err?.message || err).slice(0, 160));
+
+        if (!backupStarted) {
+          startBackup();
+        } else if (failures >= 2 && !settled) {
+          settled = true;
+          if (hedgeTimer !== undefined) clearTimeout(hedgeTimer);
+          reject(lastPairError);
         }
+      };
+
+      const startBackup = () => {
+        if (settled || backupStarted) return;
+        backupStarted = true;
+        if (hedgeTimer !== undefined) clearTimeout(hedgeTimer);
+        callSingleModel(ai, backup, timeoutMs, backupController)
+          .then(res => finishSuccess(res, 'backup'))
+          .catch(err => onFailure(backup, err));
+      };
+
+      hedgeTimer = setTimeout(startBackup, hedgeDelayMs);
+
+      callSingleModel(ai, primary, timeoutMs, primaryController)
+        .then(res => finishSuccess(res, 'primary'))
+        .catch(err => onFailure(primary, err));
+    });
+  };
+
+  const tryModels = async (queue: string[], perModelTimeout: number) => {
+    let startIndex = 0;
+
+    if (queue.length >= 2) {
+      try {
+        const hedged = await tryHedgedPair(queue[0], queue[1], perModelTimeout);
+        if (hedged) return hedged;
+      } catch (err: any) {
+        lastError = err;
+      }
+      startIndex = 2;
+    }
+
+    for (let i = startIndex; i < queue.length; i++) {
+      const model = queue[i];
+      try {
+        const response = await callSingleModel(ai, model, perModelTimeout);
+        if (response) return response;
+      } catch (err: any) {
+        lastError = err;
+        console.warn(`[Gemini] Falha no modelo ${model}, tentando próximo fallback:`, String(err?.message || err).slice(0, 160));
+        continue;
       }
     }
+    return null;
+  };
+
+  const firstPass = await tryModels(modelQueue, perModelTimeoutMs);
+  if (firstPass) return firstPass;
+
+  // Segunda tentativa rápida com pequeno backoff para picos momentâneos de demanda (503/429/rede)
+  const lastMsg = String(lastError?.message || lastError || '').toLowerCase();
+  const isTransient =
+    lastMsg.includes('503') ||
+    lastMsg.includes('429') ||
+    lastMsg.includes('unavailable') ||
+    lastMsg.includes('timeout') ||
+    lastMsg.includes('overloaded') ||
+    lastMsg.includes('failed to fetch');
+
+  if (isTransient) {
+    await new Promise(resolve => setTimeout(resolve, 1200));
+    const secondPass = await tryModels(
+      ["gemini-3.1-flash-lite-preview", "gemini-3.1-flash-lite", "gemini-3-flash-preview"],
+      perModelTimeoutMs
+    );
+    if (secondPass) return secondPass;
   }
 
   throw lastError || new Error("Falha ao comunicar com os modelos Gemini.");

@@ -122,6 +122,26 @@ export interface Patient {
       status: 'pending' | 'in_progress' | 'completed';
     }>;
     nextSessionPlan?: string;
+    therapeuticDecks?: {
+      activeDeckIds?: string[];
+      pinnedCardIds?: string[];
+      favoriteCardIds?: string[];
+      workedCards?: Array<{
+        cardId: string;
+        deckId: string;
+        cardTitle: string;
+        patientInsight: string;
+        therapistNote?: string;
+        workedAt: string;
+        sentToPortal?: boolean;
+      }>;
+      valuesSorting?: {
+        essential: string[];
+        important: string[];
+        notPriority: string[];
+        updatedAt: string;
+      };
+    };
   };
 }
 
@@ -271,6 +291,21 @@ export interface PatientPortal {
 
   // Módulos Clínicos & Monitoramento de Sintomas Personalizável
   clinicalModules?: ClinicalModulesConfig;
+  sharedTherapeuticCards?: Array<{
+    id: string;
+    cardId: string;
+    deckId: string;
+    deckTitle: string;
+    categoria: string;
+    tituloFrente: string;
+    perguntaPaciente: string;
+    reflexaoVersoPaciente: string;
+    sugestaoTarefaCasa: string;
+    psychologistNote?: string;
+    patientResponse?: string;
+    respondedAt?: string;
+    sharedAt: string;
+  }>;
 
   updatedAt: string;
 }
